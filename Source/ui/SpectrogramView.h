@@ -17,7 +17,6 @@ public:
     SpectrogramView()
     {
         setOpaque (true);
-        setBufferedToImage (true);
 
         for (int i = 0; i < paletteSize; ++i)
             palette[(size_t) i] = heat ((float) i / (float) (paletteSize - 1));
@@ -180,7 +179,7 @@ public:
 
         const auto bounds = getLocalBounds().toFloat();
 
-        theme::drawPanel (g, bounds);
+        theme::drawPanel (g, bounds, theme::panelRadius, theme::backgroundAt (*this));
 
         auto area = bounds.reduced (12.0f * uiScale);
         auto titleRow = area.removeFromTop (14.0f * uiScale);
