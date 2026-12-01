@@ -18,7 +18,6 @@ public:
     {
         setTooltip ("Wheel: time window (speed). Shift+wheel: amplitude. Double-click: reset.");
         setOpaque (true);
-        setBufferedToImage (true);
     }
 
     void setData (const float* leftSamples, const float* rightSamples,
@@ -102,6 +101,9 @@ public:
             onSettingsChanged();
     }
 
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+
     void mouseDoubleClick (const juce::MouseEvent&) override
     {
         windowSamples = 0;
@@ -116,7 +118,7 @@ public:
     {
         const auto bounds = getLocalBounds().toFloat();
 
-        theme::drawPanel (g, bounds);
+        theme::drawPanel (g, bounds, theme::panelRadius, theme::backgroundAt (*this));
 
         auto area = bounds.reduced (12.0f * uiScale);
 
@@ -134,13 +136,6 @@ public:
 
         const auto plot = area;
 
-        // Only the window length stays as a label; everything else is gone.
-        g.setFont (theme::detailMonoFont (8.0f, uiScale));
-        g.setColour (theme::textDim.withAlpha (0.65f));
-        g.drawText (windowText, plot.withTrimmedRight (2.0f * us).withTrimmedTop (1.0f * us)
-                                    .removeFromTop (9.0f * us),
-                    juce::Justification::topRight);
-
         g.setColour (theme::grid);
         g.drawHorizontalLine ((int) plot.getCentreY(), plot.getX(), plot.getRight());
 
@@ -153,11 +148,16 @@ public:
         if (count < 4)
             return;
 
-        // Trigger on the first rising zero crossing in the first half of the buffer.
-        int start = 0;
-        const int searchLimit = count / 2;
+        // The newest sample sits at the right edge, so the window ends there and
+        // the trigger only nudges its start back to a rising zero crossing to
+        // stop the waveform crawling. Searching from the front of the buffer
+        // instead threw away up to half the window: the label said 3.2 s while
+        // the drawn span was often half of that.
+        int start = juce::jmax (0, count - window);
+        const int triggerSpan = juce::jmin (start,
+                                            juce::roundToInt (0.05 * sampleRate));
 
-        for (int i = 1; i < searchLimit; ++i)
+        for (int i = start; i > start - triggerSpan && i > 0; --i)
         {
             if (left[(size_t) (i - 1)] <= 0.0f && left[(size_t) i] > 0.0f)
             {
@@ -259,6 +259,26 @@ public:
 
         drawChannel (right, theme::cold);
         drawChannel (left, theme::accent);
+
+        // Drawn last, on top of the waveform: a bare "3.20 s" in the corner read
+        // as an artefact and did not say what it was. The window length only
+        // matters while you are changing it, so it is a labelled badge, and only
+        // while the pointer is over the scope.
+        if (isMouseOver())
+        {
+            const juce::String badge ("WINDOW  " + windowText);
+            const float badgeWidth = (float) badge.length() * 4.9f * us + 10.0f * us;
+            const juce::Rectangle<float> chip (plot.getRight() - badgeWidth - 2.0f * us,
+                                               plot.getY() + 2.0f * us,
+                                               badgeWidth, 11.0f * us);
+
+            g.setColour (theme::bg.withAlpha (0.85f));
+            g.fillRoundedRectangle (chip, 3.0f * us);
+            g.setColour (theme::text.withAlpha (0.92f));
+            g.setFont (theme::detailMonoFont (8.0f, uiScale));
+            g.drawText (badge, chip.reduced (3.0f * us, 0.0f),
+                        juce::Justification::centredRight);
+        }
 
     }
 

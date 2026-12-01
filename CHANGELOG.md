@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.4
+
+- Panels now paint their own corner pixels with the matching editor-background shade, so rounded corners stay clean instead of keeping stale buffer chips. Same fix across the loudness panel, scope, spectrum, waterfall, VU and reference strip.
+- Dropped the per-panel image cache so the views repaint directly; the waterfall keeps its title and colour legend.
+- The reference waveform is drawn as a smoothed, peak-normalised min/max envelope with a filled body, and the transport pills use the same smaller corner radius as the rest of the interface.
+- The oscilloscope only shows a labelled `WINDOW` badge while hovered, and its trigger now keeps the newest samples at the right edge instead of discarding up to half the window.
+- Spectrum axis labels are drawn in the gutter after the rounded-corner clip is released, so the dB and frequency scales are visible again; the cursor readout scales with the UI.
+- The stored reference curve follows the REF accent colour.
+- No changes to the discrete 5.1 routing, BS.1770 weighting, LFE handling or the element layout.
+
 ## 2.2.3
 
 - The 5.1 room panel is now 1.5x the square scope width; the oscilloscope gives up the difference and the VU keeps its previous size. Narrow windows keep a usable scope strip.

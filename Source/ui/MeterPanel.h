@@ -16,7 +16,6 @@ public:
     MeterPanel()
     {
         setOpaque (true);
-        setBufferedToImage (true);
     }
 
     void setUiScale (float scale) noexcept
@@ -133,7 +132,7 @@ public:
         const auto bounds = juce::Rectangle<float> (
             0.0f, 0.0f, (float) getWidth() / uiScale, (float) getHeight() / uiScale);
 
-        theme::drawPanel (g, bounds);
+        theme::drawPanel (g, bounds, theme::panelRadius, theme::backgroundAt (*this));
 
         auto area = bounds.reduced (14.0f);
 
@@ -174,7 +173,15 @@ public:
         drawLoudnessRow (g, area.removeFromTop (40.0f), "INTEGRATED", integrated, true);
 
         area.removeFromTop (6.0f);
-        drawHistory (g, area.removeFromTop (28.0f));
+
+        // Everything below the history is a fixed readout (163 px in total), so
+        // the history graph takes whatever is left: without this the panel ended
+        // with an empty band in Lite, where the right column is ~150 px taller.
+        constexpr float fixedBelowHistory = 6.0f + 1.0f + 8.0f + 14.0f + 30.0f + 16.0f
+                                            + 6.0f + 15.0f * 3.0f + 6.0f + 1.0f + 8.0f
+                                            + 14.0f + 8.0f;
+        drawHistory (g, area.removeFromTop (juce::jmax (28.0f,
+                                                       area.getHeight() - fixedBelowHistory)));
 
         area.removeFromTop (6.0f);
         g.setColour (theme::panelLine);
