@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.5
+
+- The spectrum's right edge behaves. The plot was painted with a 30 px right inset while the hit area used 24, so hovering, the frequency readout and Shift/Alt solo were 6 px off near 20 kHz; both now use 24 px, the width of the dB gutter.
+- Loading a project with MATCH off no longer keeps the reference gain the previous session left on the processor: the level match is cleared when the state is restored.
+- `release.yml` serialises runs per tag, so a tag push and a manual run cannot publish two releases for the same version.
+
 ## 2.2.4
 
 - Panels now paint their own corner pixels with the matching editor-background shade, so rounded corners stay clean instead of keeping stale buffer chips. Same fix across the loudness panel, scope, spectrum, waterfall, VU and reference strip.

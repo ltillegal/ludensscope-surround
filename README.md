@@ -161,7 +161,8 @@ cmake --build --preset dev -j$(nproc)
    mix's integrated LUFS; `MIRROR` makes the reference follow the DAW transport.
    The path, curve, LUFS and loop are stored in the project; on project open the
    file is reloaded, and if it is missing the curve remains for comparison.
-   Files longer than 10 minutes are truncated.
+   A reference is capped at 10 minutes or 256 MiB, whichever comes first; a
+   longer file is truncated and a dialog says so.
 
    In 5.1 the vector scope is replaced by a room view of the six decoded
    channels (L, R, C, LFE, Ls, Rs) with levels and peak hold. The PRO selector
