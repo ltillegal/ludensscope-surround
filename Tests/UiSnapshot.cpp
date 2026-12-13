@@ -843,7 +843,7 @@ int main (int argc, char** argv)
                 st.loopEnd = processor.referenceLoopEndSeconds();
                 st.playing = processor.isReferencePlaying();
                 st.looping = processor.isReferenceLooping();
-                st.audible = processor.isReferenceAudible();
+                st.referenceSource = processor.isReferenceMonitoring();
                 st.activeSlot = processor.getActiveReferenceSlot();
 
                 for (int i = 0; i < 4; ++i)

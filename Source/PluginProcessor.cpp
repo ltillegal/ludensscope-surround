@@ -526,8 +526,9 @@ void LudensScopeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
     }
 
 
-    // Reference player / A-B. Analysis above always sees the dry input; only
-    // the outgoing audio is replaced while the reference is audible.
+    // Reference player / A-B. REF monitoring makes the reference the analysed
+    // source only while it is actually running (PLAY, or MIRROR + host
+    // transport); with the player stopped the dry input keeps flowing.
     bool mirrorHostPlaying = false;
 
     if (referenceMirror.load (std::memory_order_relaxed))
@@ -588,8 +589,13 @@ void LudensScopeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
             const auto loopStart = referenceLoopStart.load (std::memory_order_relaxed);
             const auto loopEnd = referenceLoopEnd.load (std::memory_order_relaxed);
-            const bool looping = referenceLoop.load (std::memory_order_relaxed) && ! mirror;
-            const auto effectiveEnd = (looping && loopEnd > loopStart) ? loopEnd : length;
+            // LOOP selects the region; without a region the whole file loops.
+            // Manual reference playback therefore runs until STOP instead of
+            // falling silent at the end.
+            const bool useRegion = referenceLoop.load (std::memory_order_relaxed)
+                                && ! mirror && loopEnd > loopStart;
+            const auto loopBegin = useRegion ? loopStart : 0;
+            const auto effectiveEnd = useRegion ? loopEnd : length;
 
             auto pos = referencePosition.load (std::memory_order_relaxed);
             bool stillPlaying = playing || hostPlaying;
@@ -612,21 +618,15 @@ void LudensScopeProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce:
 
                     if (++pos >= effectiveEnd)
                     {
-                        if (looping)
+                        if (mirror)
                         {
-                            pos = effectiveEnd == loopEnd ? loopStart : 0;
+                            // The host transport owns the position; wait for
+                            // its next update instead of looping on our own.
+                            pos = effectiveEnd;
                         }
                         else
                         {
-                            pos = length;
-                            stillPlaying = false;
-
-                            if (! mirror)
-                            {
-                                referencePlaying.store (false, std::memory_order_relaxed);
-                                referenceAudible.store (false, std::memory_order_relaxed);
-                                targetMix = 0.0f;
-                            }
+                            pos = loopBegin;
                         }
                     }
                 }
@@ -1164,7 +1164,10 @@ void LudensScopeProcessor::setStateInformation (const void* data, int sizeInByte
         const bool sameActivePath =
             slots[(size_t) newActive].path == referenceSlots[(size_t) oldActive].path;
 
-        if (! sameActivePath)
+        // An empty path in the incoming state means the state was saved before
+        // a reference was loaded. Dropping the live one there loses a file the
+        // user is looking at, so only an explicit, different path unloads.
+        if (! sameActivePath && slots[(size_t) newActive].path.isNotEmpty())
             unloadReferenceAudio();
 
         referenceSlots = slots;
@@ -1189,7 +1192,7 @@ void LudensScopeProcessor::setStateInformation (const void* data, int sizeInByte
         const int oldActive = activeReferenceSlot.load();
         const bool samePath = slot.path == referenceSlots[(size_t) oldActive].path;
 
-        if (! samePath)
+        if (! samePath && slot.path.isNotEmpty())
             unloadReferenceAudio();
 
         referenceSlots[(size_t) oldActive] = slot;

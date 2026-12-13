@@ -312,7 +312,7 @@ LudensScopeEditor::LudensScopeEditor (LudensScopeProcessor& p)
     addAndMakeVisible (referenceStrip);
     referenceStrip.onPlay = [this] { if (! isFull()) { showUnlockDialog(); return; } toggleReferencePlay(); };
     referenceStrip.onLoop = [this] { if (! isFull()) { showUnlockDialog(); return; } toggleReferenceLoop(); };
-    referenceStrip.onAb = [this] { if (! isFull()) { showUnlockDialog(); return; } toggleReferenceAb(); };
+    referenceStrip.onStop = [this] { if (! isFull()) { showUnlockDialog(); return; } stopReference(); };
     referenceStrip.onMatch = [this] { if (! isFull()) { showUnlockDialog(); return; } toggleLevelMatch(); };
     referenceStrip.onMirror = [this] { if (! isFull()) { showUnlockDialog(); return; } toggleMirror(); };
     referenceStrip.onRefFile = [this] { if (! isFull()) { showUnlockDialog(); return; } chooseReferenceFile(); };
@@ -338,8 +338,8 @@ LudensScopeEditor::LudensScopeEditor (LudensScopeProcessor& p)
 
     styleSourceButton (origButton);
     styleSourceButton (refButton);
-    origButton.setTooltip ("Analyse and play the DAW input");
-    refButton.setTooltip ("Analyse and play the loaded reference file");
+    origButton.setTooltip ("Analyse the DAW input");
+    refButton.setTooltip ("REF monitoring - PLAY starts the reference; MIRROR follows the DAW");
     origButton.setToggleState (true, juce::dontSendNotification);
     origButton.onClick = [this] { selectSource (false); };
     refButton.onClick = [this] { selectSource (true); };
@@ -455,7 +455,11 @@ LudensScopeEditor::LudensScopeEditor (LudensScopeProcessor& p)
     };
 
     // Our own state file is authoritative in the kiosk session.
-    restorePersistedUiState (processor);
+    // The persisted UI state is written on view changes only, so it can be older
+    // than a reference the user loaded afterwards. Restoring it would drop that
+    // reference: only apply it when the live processor has nothing to lose.
+    if (! processor.hasReferenceAudio())
+        restorePersistedUiState (processor);
 
     syncSnapshots();
 
@@ -467,7 +471,9 @@ LudensScopeEditor::LudensScopeEditor (LudensScopeProcessor& p)
     for (auto& channel : readSurround)
         channel.resize (readChunk);
 
-    preparedSampleRate = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
+    // 0 means "the host has not told us yet": the first timer tick adopts the real
+    // rate instead of pretending it changed from 48 kHz and dropping the caches.
+    preparedSampleRate = processor.getSampleRate();
     analyzer.prepare (preparedSampleRate);
     sideAnalyzer.prepare (preparedSampleRate);
     selectionLoudness.prepare (preparedSampleRate);
@@ -854,7 +860,9 @@ void LudensScopeEditor::timerCallback()
 {
     const double sampleRate = processor.getSampleRate();
 
-    if (sampleRate > 0.0 && std::abs (sampleRate - preparedSampleRate) > 1.0e-6)
+    const bool rateKnown = preparedSampleRate > 0.0;
+
+    if (sampleRate > 0.0 && (! rateKnown || std::abs (sampleRate - preparedSampleRate) > 1.0e-6))
     {
         preparedSampleRate = sampleRate;
         analyzer.prepare (sampleRate);
@@ -863,11 +871,16 @@ void LudensScopeEditor::timerCallback()
         selectionLoudness.reset();
         oscilloscopeView.setSampleRate (sampleRate);
 
-        // Cached reference audio is at the old rate; reload it.
-        processor.dropReferenceAudioCaches();
+        // A reference loaded before the host reported its rate may have been
+        // prepared with the 48 kHz fallback. Reload it once when the first real
+        // rate arrives; later rate changes drop every slot cache as before.
+        if (rateKnown || processor.hasReferenceAudio())
+        {
+            processor.dropReferenceAudioCaches();
 
-        if (processor.getReferenceSettings().valid)
-            applyReferenceSettings();
+            if (processor.getReferenceSettings().valid)
+                applyReferenceSettings();
+        }
     }
 
     refreshBusLayout();
@@ -1018,9 +1031,9 @@ void LudensScopeEditor::timerCallback()
     stripState.loopEnd = processor.referenceLoopEndSeconds();
     stripState.playing = processor.isReferencePlaying();
     stripState.looping = processor.isReferenceLooping();
-    stripState.audible = processor.isReferenceAudible();
     stripState.match = levelMatch;
     stripState.mirror = mirror;
+    stripState.referenceSource = processor.isReferenceMonitoring();
     stripState.activeSlot = processor.getActiveReferenceSlot();
 
     for (int i = 0; i < 4; ++i)
@@ -1928,14 +1941,27 @@ void LudensScopeEditor::selectSource (bool reference)
     origButton.setToggleState (! reference, juce::dontSendNotification);
     refButton.setToggleState (reference, juce::dontSendNotification);
 
-    if (reference && processor.hasReferenceAudio())
-        processor.setReferencePlaying (true);
+    // Selecting REF arms reference monitoring. It must not start the player:
+    // until PLAY (or MIRROR + host transport) runs the reference, the meters
+    // stay on the dry signal and the strip shows REF READY - PRESS PLAY.
+    // Switching to ORIG only mutes the reference; its transport keeps running.
+    if (reference && processor.isReferencePlaying() && processor.hasReferenceAudio())
+        processor.setReferenceAudible (true);
 }
 
 void LudensScopeEditor::toggleReferencePlay()
 {
     if (! processor.hasReferenceAudio())
         return;
+
+    // PLAY/PAUSE takes manual control. Leaving MIRROR on would make the host
+    // transport override the pause immediately.
+    if (mirror)
+    {
+        mirror = false;
+        processor.setReferenceMirror (false);
+        saveViewSettings();
+    }
 
     const bool shouldPlay = ! processor.isReferencePlaying();
 
@@ -1946,7 +1972,10 @@ void LudensScopeEditor::toggleReferencePlay()
         else
             processor.setReferenceGainDb (0.0f);
 
-        processor.setReferenceAudible (true);
+        // ORIG is a monitoring switch: the reference transport can run silently
+        // while the DAW is heard. Only REF (or MIRROR) makes it audible.
+        processor.setReferenceAudible (processor.isReferenceMonitoring()
+                                       && processor.hasReferenceAudio());
     }
 
     processor.setReferencePlaying (shouldPlay);
@@ -1954,28 +1983,32 @@ void LudensScopeEditor::toggleReferencePlay()
 
 void LudensScopeEditor::toggleReferenceLoop()
 {
-    processor.setReferenceLoop (! processor.isReferenceLooping());
+    const bool next = ! processor.isReferenceLooping();
+    processor.setReferenceLoop (next);
+
+    // Leaving LOOP clears the selected region. With no region, the processor
+    // loops the whole file; the playback itself keeps running until STOP.
+    if (! next)
+    {
+        const double rate = processor.getSampleRate() > 0.0 ? processor.getSampleRate() : 48000.0;
+        processor.setReferenceLoopRange (0.0,
+            (double) processor.referenceLengthSamples() / rate);
+    }
 }
 
-void LudensScopeEditor::toggleReferenceAb()
+void LudensScopeEditor::stopReference()
 {
-    if (! processor.hasReferenceAudio())
-        return;
-
-    const bool toReference = ! processor.isReferenceAudible();
-
-    if (toReference)
+    // STOP also leaves MIRROR: otherwise the host transport would start the
+    // reference again on the next block and STOP would look broken.
+    if (mirror)
     {
-        if (levelMatch)
-            updateReferenceGain();
-        else
-            processor.setReferenceGainDb (0.0f);
-
-        if (! processor.isReferencePlaying())
-            processor.setReferencePlaying (true);
+        mirror = false;
+        processor.setReferenceMirror (false);
+        saveViewSettings();
     }
 
-    processor.setReferenceAudible (toReference);
+    processor.setReferencePlaying (false);
+    processor.setReferenceAudible (false);
 }
 
 void LudensScopeEditor::applyUiScalePercent (int percent)
@@ -2053,6 +2086,11 @@ void LudensScopeEditor::applyViewSettings (const LudensScopeProcessor::ViewSetti
 
     mirror = full && settings.mirror != 0;
     processor.setReferenceMirror (mirror);
+
+    // MIRROR is the automatic transport. A project saved with it on must make
+    // the reference audible as soon as the host rolls, without toggling it.
+    if (mirror)
+        processor.setReferenceAudible (true);
 
     spanIndex = juce::jlimit (0, 5, settings.spanIndex);
     applyRange (juce::jlimit (20.0f, 20000.0f, settings.rangeLow),
@@ -2665,7 +2703,19 @@ void LudensScopeEditor::toggleMirror()
     processor.setReferenceMirror (mirror);
 
     if (mirror)
+    {
+        // MIRROR is the one automatic transport: the reference follows the
+        // DAW playhead. Clear manual playback so the host is the only clock,
+        // and make the reference audible when the host rolls.
         processor.setReferenceLoop (false);
+        processor.setReferencePlaying (false);
+        processor.setReferenceAudible (true);
+    }
+    else
+    {
+        processor.setReferencePlaying (false);
+        processor.setReferenceAudible (false);
+    }
 
     saveViewSettings();
 }
@@ -2717,12 +2767,18 @@ void LudensScopeEditor::applyReferenceSettings()
         referencePath.clear();
         spectrumView.setReference (nullptr, false);
         spectrumView.setReferencePlaceholder ("REF EMPTY - USE REF FILE");
+        processor.setReferenceGainDb (0.0f);
         return;
     }
 
     spectrumView.setReferencePlaceholder ({});
     referenceDb = reference.curve;
     hasReference = true;
+
+    // A curve can survive without cached audio (missing file, failed reload).
+    // Do not keep a stale MATCH gain from the previous reference.
+    if (! processor.hasReferenceAudio())
+        processor.setReferenceGainDb (0.0f);
 
     const bool band = hasReferenceBand && reference.path == referenceBandPath;
 
@@ -2753,9 +2809,9 @@ void LudensScopeEditor::applyReferenceSettings()
     }
     else
     {
-        if (processor.hasReferenceAudio())
-            processor.unloadReferenceAudio();
-
+        // Nothing cached and the file cannot be opened right now. Keep the slot
+        // as it is: the curve stays on screen and the file usually comes back.
+        // Only an explicit RESET or another reference load drops the slot.
     }
 }
 
@@ -2939,7 +2995,18 @@ void LudensScopeEditor::resetDisplay()
 
     syncSnapshots();
 
-    processor.clearReferenceAudio();
+    // In REF mode RESET also drops the active reference file and its slot.
+    // In ORIG mode the reference is a background comparison and stays loaded.
+    if (processor.isReferenceMonitoring())
+    {
+        processor.clearReferenceAudio();
+        hasReference = false;
+        hasReferenceBand = false;
+        referencePath.clear();
+        referenceBandPath.clear();
+        spectrumView.setReference (nullptr, false);
+        applyReferenceSettings();
+    }
 
     clearGuideSolo();
 
@@ -2967,6 +3034,10 @@ void LudensScopeEditor::resetDisplay()
     meterPanel.repaint();
     vectorScopeView.repaint();
     oscilloscopeView.repaint();
+
+    // The standalone UI state file is authoritative; RESET must not come back
+    // with the snapshot or reference it just cleared.
+    persistUiState (processor);
 }
 
 void LudensScopeEditor::cycleSpan()
@@ -3045,7 +3116,7 @@ bool LudensScopeEditor::keyPressed (const juce::KeyPress& key)
                 return true;
             }
 
-            toggleReferenceAb();
+            stopReference();
             return true;
 
         case 'f':

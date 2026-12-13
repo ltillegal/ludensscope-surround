@@ -19,8 +19,8 @@ public:
     {
         std::vector<float> waveform; // min/max pairs
         double duration = 0.0, position = 0.0, loopStart = 0.0, loopEnd = 0.0;
-        bool playing = false, looping = false, audible = false;
-        bool match = false, mirror = false;
+        bool playing = false, looping = false;
+        bool match = false, mirror = false, referenceSource = false;
         int activeSlot = 0;
         std::array<bool, 4> filled { false, false, false, false };
         juce::String name;
@@ -69,7 +69,7 @@ public:
 
     float getUiScale() const noexcept { return uiScale; }
 
-    std::function<void()> onPlay, onLoop, onAb, onMatch, onMirror, onRefFile;
+    std::function<void()> onPlay, onLoop, onStop, onMatch, onMirror, onRefFile;
     std::function<void (double)> onSeek;
     std::function<void (double, double)> onLoopRange;
 
@@ -93,9 +93,9 @@ private:
             && a.loopEnd == b.loopEnd
             && a.playing == b.playing
             && a.looping == b.looping
-            && a.audible == b.audible
             && a.match == b.match
             && a.mirror == b.mirror
+            && a.referenceSource == b.referenceSource
             && a.activeSlot == b.activeSlot
             && a.filled == b.filled
             && a.name == b.name
@@ -129,7 +129,7 @@ private:
     State state;
     bool locked = false;
     float uiScale = 1.0f;
-    juce::Rectangle<float> waveArea, playArea, loopArea, abArea, matchArea, mirrorArea;
+    juce::Rectangle<float> waveArea, playArea, loopArea, stopArea, matchArea, mirrorArea;
     juce::Rectangle<float> refFileArea, nameArea;
 
     bool draggingLoop = false, draggingStart = false, draggingEnd = false;
@@ -153,9 +153,9 @@ inline void ReferenceStrip::resized()
 
     playArea = row.removeFromLeft (btnW);
     row.removeFromLeft (gap);
-    loopArea = row.removeFromLeft (btnW);
+    stopArea = row.removeFromLeft (btnW);
     row.removeFromLeft (gap);
-    abArea = row.removeFromLeft (btnW);
+    loopArea = row.removeFromLeft (btnW);
     row.removeFromLeft (gap);
     matchArea = row.removeFromLeft (btnW);
     row.removeFromLeft (gap);
@@ -327,9 +327,29 @@ inline void ReferenceStrip::paint (juce::Graphics& g)
     };
 
     pill (loopArea, state.looping, "LOOP");
-    pill (abArea, state.audible, state.audible ? "REF" : "MIX");
+    pill (stopArea, false, "STOP");
+    // STOP is an action, not a toggle: keep its label readable instead of
+    // drawing it in the same dim colour as the unlit LOOP/MATCH/MIRROR pills.
+    g.setFont (theme::detailFont (8.5f, uiScale));
+    g.setColour (theme::text);
+    g.drawText ("STOP", stopArea, juce::Justification::centred);
     pill (matchArea, state.match, "MATCH");
     pill (mirrorArea, state.mirror, "MIRROR");
+
+    if (state.referenceSource && ! state.playing && state.duration > 0.0)
+    {
+        g.setFont (theme::detailFont (7.0f, uiScale));
+        const juce::String hint = state.mirror ? "MIRROR - START DAW"
+                                               : "REF READY - PRESS PLAY";
+        const float hintW = juce::jmin (waveArea.getWidth() - 16.0f,
+                                        juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), hint) + 14.0f);
+        auto hintArea = juce::Rectangle<float> (hintW, 16.0f * s).withCentre (waveArea.getCentre());
+        g.setColour (theme::bg.withAlpha (0.78f));
+        g.fillRoundedRectangle (hintArea, 4.0f);
+        g.setColour (theme::accent);
+        g.drawRoundedRectangle (hintArea, 4.0f, 1.0f);
+        g.drawText (hint, hintArea, juce::Justification::centred);
+    }
 
     right.removeFromTop (30.0f * s); // transport row, drawn from the areas above
     g.setFont (theme::detailMonoFont (8.0f, uiScale));
@@ -389,13 +409,23 @@ inline void ReferenceStrip::mouseDown (const juce::MouseEvent& e)
     if (refFileArea.contains (p)) { if (onRefFile) onRefFile(); return; }
     if (playArea.contains (p))    { if (onPlay) onPlay(); return; }
     if (loopArea.contains (p))    { if (onLoop) onLoop(); return; }
-    if (abArea.contains (p))      { if (onAb) onAb(); return; }
+    if (stopArea.contains (p))    { if (onStop) onStop(); return; }
     if (matchArea.contains (p))   { if (onMatch) onMatch(); return; }
     if (mirrorArea.contains (p))  { if (onMirror) onMirror(); return; }
 
     if (waveArea.contains (p) && state.duration > 0.0)
     {
         const double t = timeAtX (p.x);
+
+        // A loop region is only selectable while LOOP is on. With LOOP off a
+        // click just seeks; the whole file keeps looping until STOP.
+        if (! state.looping)
+        {
+            if (onSeek)
+                onSeek (t);
+
+            return;
+        }
 
         if (std::abs (p.x - xAtTime (state.loopStart)) <= 5.0f)
         {
@@ -411,6 +441,9 @@ inline void ReferenceStrip::mouseDown (const juce::MouseEvent& e)
 
         draggingLoop = true;
         dragAnchor = t;
+
+        if (onLoopRange)
+            onLoopRange (t, t);
 
         if (onSeek)
             onSeek (t);
@@ -448,7 +481,8 @@ inline void ReferenceStrip::mouseUp (const juce::MouseEvent&)
 
 inline void ReferenceStrip::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    if (waveArea.contains (e.position) && state.duration > 0.0 && onLoopRange)
+    if (state.looping && waveArea.contains (e.position)
+        && state.duration > 0.0 && onLoopRange)
         onLoopRange (0.0, state.duration);
 }
 
@@ -468,8 +502,8 @@ inline void ReferenceStrip::mouseMove (const juce::MouseEvent& e)
         setHand ("Play or pause the reference");
     else if (loopArea.contains (p))
         setHand ("Loop the reference");
-    else if (abArea.contains (p))
-        setHand ("Hear the reference or the mix");
+    else if (stopArea.contains (p))
+        setHand ("Stop the reference and keep the position");
     else if (matchArea.contains (p))
         setHand ("Level-match the reference");
     else if (mirrorArea.contains (p))
@@ -477,7 +511,9 @@ inline void ReferenceStrip::mouseMove (const juce::MouseEvent& e)
     else if (waveArea.contains (p) && state.duration > 0.0)
     {
         setMouseCursor (juce::MouseCursor::CrosshairCursor);
-        setTooltip ("Click: seek. Drag: loop range. Double-click: full loop.");
+        setTooltip (state.looping
+                        ? "Click: seek. Drag: loop range. Double-click: full loop."
+                        : "Click: seek. Turn LOOP on to select a loop range.");
     }
     else
     {

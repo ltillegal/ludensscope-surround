@@ -108,7 +108,7 @@ private:
     void selectSource (bool reference);
     void toggleReferencePlay();
     void toggleReferenceLoop();
-    void toggleReferenceAb();
+    void stopReference();
     void updateReferenceGain();
     void showFftMenu();
     void toggleFftExpanded();

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.2.7
+
+- Ported the reference persistence fixes from stereo 1.3.29-1.3.30: a loaded reference is no longer dropped when the editor restores persisted UI state, or when an older/empty project state arrives without a reference.
+- A reference file that is temporarily unavailable keeps its slot path and curve instead of unloading the reference; the audio is re-read when the file comes back.
+- A sample-rate change drops the audio cache of every reference slot, not just the active one. The first real host rate also reloads a reference prepared with the 48 kHz fallback.
+- No changes to discrete 5.1 routing, BS.1770 weighting, LFE handling or the surround element layout.
+
+## 2.2.6
+
+- Ported the reference transport behavior from stereo 1.3.24-1.3.28: `PLAY` is play/pause, `STOP` keeps position, `LOOP` selects a region (whole file loops when no region is selected), and reference playback runs continuously until `STOP`.
+- Selecting `REF` no longer auto-starts reference playback; it arms monitoring and shows `REF READY - PRESS PLAY` (or `MIRROR - START DAW`) until the reference is actually running.
+- `ORIG` now mutes the reference without stopping its transport; switching back to `REF` makes it audible again.
+- `MIRROR` is the only automatic transport and is restored as audible when loading a project saved with MIRROR enabled.
+- `RESET` in `REF` mode clears the loaded reference and its active slot (persisted in standalone UI state); in `ORIG` the reference stays loaded. Stale MATCH gain is cleared when a reference is missing/invalid.
+- No changes to discrete 5.1 routing, BS.1770 weighting, LFE handling, or the surround element layout.
+
 ## 2.2.5
 
 - The spectrum's right edge behaves. The plot was painted with a 30 px right inset while the hit area used 24, so hovering, the frequency readout and Shift/Alt solo were 6 px off near 20 kHz; both now use 24 px, the width of the dB gutter.
